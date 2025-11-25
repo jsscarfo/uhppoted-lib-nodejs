@@ -19,6 +19,7 @@
   ],
   "main": "index.js",
   "scripts": {
+    "start": "node server.js",
     "build": "eslint ./src/**/*.js ./test/**/*.js ./integration-tests/**/*.js",
     "test": "mocha 'test/**/*_spec.js'"
   },
@@ -35,6 +36,8 @@
     "prettier": "3.4.2"
   },
   "dependencies": {
+    "body-parser": "^2.2.0",
+    "express": "^5.1.0",
     "os": "^0.1.1"
   }
 }
