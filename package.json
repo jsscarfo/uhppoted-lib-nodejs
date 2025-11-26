@@ -24,7 +24,7 @@
     "test": "mocha 'test/**/*_spec.js'"
   },
   "engines": {
-    "node": ">=14.18.3"
+    "node": ">=16.9.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.19.0",
