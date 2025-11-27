@@ -9,5 +9,8 @@
     "restartPolicyMaxRetries": 10,
     "healthcheckPath": "/",
     "healthcheckTimeout": 100
+  },
+  "environment": {
+    "NIXPACKS_NODE_VERSION": "18"
   }
 } 
