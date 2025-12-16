@@ -97,6 +97,51 @@ async function getController(controllerId = null) {
   return 405419896;
 }
 
+function parseControllerId(value) {
+  const v = parseInt(`${value || ''}`.trim(), 10);
+  return Number.isFinite(v) ? v : null;
+}
+
+async function resolveController(req) {
+  // Accept either controller_id (preferred) or controllerId for convenience
+  const requested =
+    parseControllerId(req.query.controller_id) || parseControllerId(req.query.controllerId);
+
+  const controllerId = await getController(requested);
+
+  // Optional direct address override (usually for TCP)
+  const address = `${req.query.address || ''}`.trim();
+  const protocol = `${req.query.protocol || ''}`.trim().toLowerCase();
+
+  if (address) {
+    return {
+      id: controllerId,
+      address,
+      protocol: protocol === 'udp' ? 'udp' : 'tcp',
+    };
+  }
+
+  return controllerId;
+}
+
+function normaliseDoorMode(mode) {
+  const m = `${mode || ''}`.trim().toLowerCase();
+  if (!m) {
+    return 'controlled';
+  }
+
+  // Accept wrapper inputs: normally_open/normally_closed/controlled
+  if (m === 'normally_open' || m === 'normally open') {
+    return 'normally open';
+  }
+
+  if (m === 'normally_closed' || m === 'normally closed') {
+    return 'normally closed';
+  }
+
+  return 'controlled';
+}
+
 app.use(express.static('public'));
 app.use(bodyParser.json());
 
@@ -129,6 +174,211 @@ app.get('/api/devices', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Error getting devices' });
+  }
+});
+
+// Controller: device info (matches Django wrapper /api/device)
+app.get('/api/device', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const device = await uhppoted.getDevice(config, controller);
+    res.status(200).json(device);
+  } catch (err) {
+    console.error('Error getting device:', err);
+    res.status(500).json({ message: 'Error getting device', error: err.message });
+  }
+});
+
+// Controller: status (matches Django wrapper /api/status)
+app.get('/api/status', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const status = await uhppoted.getStatus(config, controller);
+    res.status(200).json(status);
+  } catch (err) {
+    console.error('Error getting status:', err);
+    res.status(500).json({ message: 'Error getting status', error: err.message });
+  }
+});
+
+// Cards: count (matches Django wrapper /api/cards)
+app.get('/api/cards', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const cards = await uhppoted.getCards(config, controller);
+    res.status(200).json(cards);
+  } catch (err) {
+    console.error('Error getting cards:', err);
+    res.status(500).json({ message: 'Error getting cards', error: err.message });
+  }
+});
+
+// Cards: get one (matches Django wrapper /api/card)
+app.get('/api/card', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const cardNumber = parseControllerId(req.query.card_number || req.query.cardNumber);
+    if (!cardNumber) {
+      return res.status(400).json({ message: 'card_number is required' });
+    }
+
+    const card = await uhppoted.getCard(config, controller, cardNumber);
+    res.status(200).json(card);
+  } catch (err) {
+    console.error('Error getting card:', err);
+    res.status(500).json({ message: 'Error getting card', error: err.message });
+  }
+});
+
+// Cards: upsert (matches Django wrapper put_card -> /api/card POST)
+app.post('/api/card', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const {
+      card_number,
+      cardNumber,
+      valid_from,
+      validFrom,
+      valid_until,
+      validUntil,
+      doors,
+      PIN,
+      pin,
+    } = req.body || {};
+
+    const number = parseControllerId(card_number || cardNumber);
+    const from = `${valid_from || validFrom || ''}`.trim();
+    const until = `${valid_until || validUntil || ''}`.trim();
+
+    if (!number || !from || !until) {
+      return res.status(400).json({
+        message: 'card_number, valid_from, valid_until are required',
+      });
+    }
+
+    const permissions = doors && typeof doors === 'object' ? doors : { 1: true, 2: true, 3: true, 4: true };
+    const p = parseControllerId(pin || PIN) || 0;
+
+    const result = await uhppoted.putCard(config, controller, number, from, until, permissions, p);
+    res.status(200).json(result);
+  } catch (err) {
+    console.error('Error putting card:', err);
+    res.status(500).json({ message: 'Error putting card', error: err.message });
+  }
+});
+
+// Cards: delete (matches Django wrapper delete_card -> /api/card DELETE)
+app.delete('/api/card', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const cardNumber = parseControllerId(req.query.card_number || req.query.cardNumber);
+    if (!cardNumber) {
+      return res.status(400).json({ message: 'card_number is required' });
+    }
+
+    const result = await uhppoted.deleteCard(config, controller, cardNumber);
+    res.status(200).json(result);
+  } catch (err) {
+    console.error('Error deleting card:', err);
+    res.status(500).json({ message: 'Error deleting card', error: err.message });
+  }
+});
+
+// Events: get one (matches Django wrapper /api/event)
+app.get('/api/event', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const index = parseControllerId(req.query.index);
+    if (!index) {
+      return res.status(400).json({ message: 'index is required' });
+    }
+
+    const event = await uhppoted.getEvent(config, controller, index);
+    res.status(200).json(event);
+  } catch (err) {
+    console.error('Error getting event:', err);
+    res.status(500).json({ message: 'Error getting event', error: err.message });
+  }
+});
+
+// Anti-passback: get/set (matches Django wrapper /api/antipassback)
+app.get('/api/antipassback', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const mode = await uhppoted.getAntiPassback(config, controller);
+    res.status(200).json(mode);
+  } catch (err) {
+    console.error('Error getting antipassback:', err);
+    res.status(500).json({ message: 'Error getting antipassback', error: err.message });
+  }
+});
+
+app.post('/api/antipassback', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const mode = parseControllerId(req.body?.mode ?? req.body?.antipassback);
+    if (mode === null) {
+      return res.status(400).json({ message: 'mode is required' });
+    }
+
+    const result = await uhppoted.setAntiPassback(config, controller, mode);
+    res.status(200).json(result);
+  } catch (err) {
+    console.error('Error setting antipassback:', err);
+    res.status(500).json({ message: 'Error setting antipassback', error: err.message });
+  }
+});
+
+// Listener: set (matches Django wrapper /api/listener)
+app.post('/api/listener', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const address = `${req.body?.address || ''}`.trim();
+    const port = parseControllerId(req.body?.port);
+    const interval = parseControllerId(req.body?.interval) ?? 15;
+
+    if (!address || !port) {
+      return res.status(400).json({ message: 'address and port are required' });
+    }
+
+    const result = await uhppoted.setListener(config, controller, address, port, interval);
+    res.status(200).json(result);
+  } catch (err) {
+    console.error('Error setting listener:', err);
+    res.status(500).json({ message: 'Error setting listener', error: err.message });
+  }
+});
+
+// PC control: set (matches Django wrapper /api/pc-control)
+app.post('/api/pc-control', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const enable = !!req.body?.enable;
+    const result = await uhppoted.setPCControl(config, controller, enable);
+    res.status(200).json(result);
+  } catch (err) {
+    console.error('Error setting PC control:', err);
+    res.status(500).json({ message: 'Error setting PC control', error: err.message });
+  }
+});
+
+// Door control: set (matches Django wrapper /api/door/control)
+app.post('/api/door/control', async (req, res) => {
+  try {
+    const controller = await resolveController(req);
+    const door = parseControllerId(req.body?.door_number ?? req.body?.door);
+    const delay = parseControllerId(req.body?.delay);
+    const mode = normaliseDoorMode(req.body?.mode);
+
+    if (!door || delay === null) {
+      return res.status(400).json({ message: 'door_number and delay are required' });
+    }
+
+    const result = await uhppoted.setDoorControl(config, controller, door, delay, mode);
+    res.status(200).json(result);
+  } catch (err) {
+    console.error('Error setting door control:', err);
+    res.status(500).json({ message: 'Error setting door control', error: err.message });
   }
 });
 
